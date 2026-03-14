@@ -1,0 +1,36 @@
+# Build artifacts
+aletheia.exe
+.next/
+dist/
+build/
+*.tsbuildinfo
+
+# Dependencies
+node_modules/
+vendor/
+
+# Environment
+.env.local
+.env*.local
+
+# Logs
+*.log
+out.txt
+output.txt
+qa_stream_capture.txt
+qa_server_stderr.log
+qa_server_stdout.log
+qa_tmp_err.log
+qa_tmp_out.log
+
+# Temporary / OS
+.DS_Store
+Thumbs.db
+tmp/
+.gocache/
+.gemini/
+
+# Samples
+qa_sample.pdf
+readpanic.go
+dashboard.html

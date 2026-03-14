@@ -5,90 +5,83 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 )
 
 func main() {
-	// 1. Parse flags
 	var sandbox bool
 	var demo bool
-	var geminiKey string
 	var web bool
 	var port int
+	var minEmit int
+	var maxEmit int
 
-	flag.BoolVar(&sandbox, "sandbox", false, "use pre-defined scenarios")
-	flag.BoolVar(&demo, "demo", false, "print evidence boxes, no DB writes")
-	flag.StringVar(&geminiKey, "gemini-key", "", "override GEMINI_API_KEY env var")
-	flag.BoolVar(&web, "web", false, "start dashboard on localhost")
+	flag.BoolVar(&sandbox, "sandbox", true, "run sandbox simulation claim stream")
+	flag.BoolVar(&demo, "demo", false, "print evidence records to console")
+	flag.BoolVar(&web, "web", true, "start dashboard server")
 	flag.IntVar(&port, "port", 8080, "dashboard port")
-
+	flag.IntVar(&minEmit, "emit-min", 2, "minimum simulated claim interval in seconds")
+	flag.IntVar(&maxEmit, "emit-max", 5, "maximum simulated claim interval in seconds")
 	flag.Parse()
 
-	// 2. If --gemini-key provided, set GEMINI_API_KEY env var
-	if geminiKey != "" {
-		err := os.Setenv("GEMINI_API_KEY", geminiKey)
-		if err != nil {
-			fmt.Printf("Error setting GEMINI_API_KEY: %v\n", err)
-		}
-	}
+	fmt.Println("==========================================")
+	fmt.Println(" ALETHEIA - Sandbox Misinformation Engine ")
+	fmt.Println(" Agentic verification + cryptographic log ")
+	fmt.Println("==========================================")
 
-	// Print exact banner
-	fmt.Println("═══════════════════════════════════════════")
-	fmt.Println("  ALETHEIA — Real-Time Truth Engine")
-	fmt.Println("  Sandbox: Indian Social Media Feed")
-	fmt.Println("  Agentic AI Misinformation Defense")
-	fmt.Println("═══════════════════════════════════════════")
-
-	// 3. Create DetectionChain
 	chain := aletheia.NewDetectionChain()
-
-	// 4. Create Handler
 	handler := aletheia.NewHandler(chain, demo)
-
-	// 5. Create Watcher
 	watcher := aletheia.NewWatcher(handler)
 
-	// 6. Call watcher.Start() in goroutine
+	report := aletheia.NewSandboxIntelligenceReport()
+	verifier := aletheia.NewSandboxVerifier(report)
+	memory := aletheia.NewImmuneMemory(chain)
+	aletheia.SetSandboxVerifier(verifier)
+	aletheia.SetImmuneMemory(memory)
+
+	var generator *aletheia.ClaimStreamGenerator
+	if sandbox {
+		generator = aletheia.NewClaimStreamGenerator(
+			watcher,
+			report,
+			time.Duration(minEmit)*time.Second,
+			time.Duration(maxEmit)*time.Second,
+		)
+	}
+
+	if web {
+		server := aletheia.NewServer(chain, handler, watcher, report, port)
+		handler.SetServer(server)
+		go server.Start()
+		time.Sleep(250 * time.Millisecond)
+	}
+
 	watcher.Start()
 
-	// 7. If --sandbox flag
-	if sandbox {
-		totalScenarios := len(aletheia.Scenarios)
-		for i, scenario := range aletheia.Scenarios {
-			// Ensure timestamp is properly initialized for chain logic
-			scenario.Timestamp = time.Now().UTC()
-			
-			claimTrunc := scenario.Claim
-			if len(claimTrunc) > 40 {
-				claimTrunc = claimTrunc[:40]
-			}
-			
-			// Print: [N/8] Emitting: [ID] — [Claim truncated to 40 chars]
-			fmt.Printf("[%d/%d] Emitting: %s — %s\n", i+1, totalScenarios, scenario.ID, claimTrunc)
-			
-			watcher.Emit(scenario)
-			
-			// Sleep 2 seconds between each emission
-			time.Sleep(2 * time.Second)
-		}
+	if generator != nil {
+		generator.Start()
+		fmt.Printf(
+			"[sandbox] streaming enabled | segments=%d events=%d claims=%d interval=%ds-%ds\n",
+			len(report.Segments),
+			len(report.Events),
+			report.TotalClaims(),
+			minEmit,
+			maxEmit,
+		)
+	} else {
+		fmt.Println("[sandbox] streaming disabled")
 	}
 
-	// 8. After all scenarios emitted, sleep 5 seconds to allow processing to complete
-	if sandbox {
-		time.Sleep(5 * time.Second)
-		
-		// 9. Print completion banner
-		fmt.Println("═══════════════════════════════════════════")
-		fmt.Println("  All scenarios emitted. Agent processing.")
-		fmt.Println("═══════════════════════════════════════════")
-	}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	<-sigCh
 
-	// 10. If --web flag: start server on --port (dummy implementation for now until instructed)
-	if web {
-		fmt.Printf("Starting dashboard on port %d...\n", port)
-		// Usually http.ListenAndServe would go here.
+	fmt.Println("\n[shutdown] stopping ALETHEIA services...")
+	if generator != nil {
+		generator.Stop()
 	}
-
-	// 11. Block forever with select{}
-	select {}
+	watcher.Stop()
+	fmt.Println("[shutdown] complete")
 }

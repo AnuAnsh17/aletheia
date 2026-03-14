@@ -8,6 +8,7 @@ import (
 type Handler struct {
 	chain    *DetectionChain
 	demoMode bool
+	server   *AletheiaServer
 }
 
 func NewHandler(chain *DetectionChain, demo bool) *Handler {
@@ -17,56 +18,59 @@ func NewHandler(chain *DetectionChain, demo bool) *Handler {
 	}
 }
 
+func (h *Handler) SetServer(s *AletheiaServer) {
+	h.server = s
+}
+
 func (h *Handler) Handle(event MisinformationEvent) {
-	if event.Verdict == "FALSE" || event.Verdict == "MISLEADING" {
-		record := h.chain.Append(event)
+	event.RiskScore = calculateRiskScore(event.Confidence, event.Virality, event.Severity)
+	event.RiskLevel = riskLevel(event.RiskScore)
+	event.RiskLabel = event.RiskLevel
+
+	record := h.chain.Append(event)
+
+	switch event.Verdict {
+	case "FALSE", "MISLEADING":
+		fmt.Printf("[FLAGGED] %s | %s | risk=%.2f (%s)\n", event.ID, event.Verdict, event.RiskScore, event.RiskLevel)
+	case "TRUE":
+		fmt.Printf("[COMPLIANT] %s | %s\n", event.ID, event.Verdict)
+	case "UNVERIFIED":
+		fmt.Printf("[REVIEW] %s | UNVERIFIED\n", event.ID)
+	default:
+		fmt.Printf("[UNKNOWN] %s | %s\n", event.ID, event.Verdict)
+	}
+
+	if h.demoMode {
 		h.printEvidenceBox(record)
-	} else if event.Verdict == "TRUE" {
-		fmt.Printf("[✓] %s — COMPLIANT — No action required\n", event.ID)
-	} else if event.Verdict == "UNVERIFIABLE" {
-		h.chain.Append(event)
-		fmt.Printf("[?] %s — FLAGGED FOR REVIEW\n", event.ID)
+	}
+
+	if h.server != nil {
+		h.server.BroadcastDetection(record)
 	}
 }
 
 func (h *Handler) printEvidenceBox(record DetectionRecord) {
-	counterTrunc := record.CounterNarrative
-	if len(counterTrunc) > 45 {
-		counterTrunc = counterTrunc[:45]
-	}
-
 	hashPrefix := record.Hash
 	if len(hashPrefix) > 16 {
 		hashPrefix = hashPrefix[:16]
 	}
 
 	sourcesStr := strings.Join(record.SourcesChecked, ", ")
-
-	// Ensure right border alignment: 38 inner chars
-	fmt.Println("╔══════════════════════════════════════════════════════╗")
-	fmt.Println("║  ALETHEIA DETECTION                                  ║")
-	fmt.Printf("║  Claim ID   : %-38s ║\n", record.ID)
-	fmt.Printf("║  Verdict    : %-38s ║\n", record.Verdict)
-	fmt.Printf("║  Confidence : %-38s ║\n", fmt.Sprintf("%d%%", record.Confidence))
-	fmt.Printf("║  Risk Score : %-38s ║\n", fmt.Sprintf("%.2f — %s", record.RiskScore, record.RiskLabel))
-	fmt.Printf("║  Platform   : %-38s ║\n", record.Platform)
-
-	// Since truncation logic requires width 38, we truncate variables if too long
-	if len(sourcesStr) > 38 {
-		sourcesStr = sourcesStr[:35] + "..."
+	if len(sourcesStr) > 70 {
+		sourcesStr = sourcesStr[:67] + "..."
 	}
-	fmt.Printf("║  Sources    : %-38s ║\n", sourcesStr)
 
-	// CounterTrunc may be up to 45 chars long
-	// Let's pad it out or draw strictly
-	counterLine := fmt.Sprintf("║  Counter    : %s", counterTrunc)
-	padLen := 55 - len(counterLine) // 55 inner chars before final border char
-	if padLen < 0 {
-		padLen = 0
+	fmt.Println("--------------------------------------------------------------------------")
+	fmt.Printf("ALETHEIA EVIDENCE | ID: %s | Segment: %s\n", record.ID, record.Segment)
+	fmt.Printf("Claim: %s\n", record.Claim)
+	fmt.Printf("Verdict: %s | Confidence: %d%% | Severity: %s\n", record.Verdict, record.Confidence, record.Severity)
+	level := record.RiskLevel
+	if level == "" {
+		level = record.RiskLabel
 	}
-	fmt.Printf("%s%s║\n", counterLine, strings.Repeat(" ", padLen))
-
-	fmt.Printf("║  Hash       : %-38s ║\n", "sha256:"+hashPrefix)
-	fmt.Println("║  Status     : CRYPTOGRAPHIC PROOF GENERATED ✓        ║")
-	fmt.Println("╚══════════════════════════════════════════════════════╝")
+	fmt.Printf("Risk: %.2f (%s) | Platform: %s | Virality: %d\n", record.RiskScore, level, record.Platform, record.Virality)
+	fmt.Printf("Sources: %s\n", sourcesStr)
+	fmt.Printf("Reasoning: %s\n", record.ReasoningSummary)
+	fmt.Printf("Hash: sha256:%s\n", hashPrefix)
+	fmt.Println("--------------------------------------------------------------------------")
 }

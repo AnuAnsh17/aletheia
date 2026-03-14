@@ -3,7 +3,7 @@ package aletheia
 import "math"
 
 func Score(event MisinformationEvent) (float64, string) {
-	score := (float64(event.Confidence)/100.0 * 0.5) +
+	score := (float64(event.Confidence) / 100.0 * 0.5) +
 		(math.Min(float64(event.Virality)/500000.0, 1.0) * 0.3) +
 		(severityScore(event.Severity) * 0.2)
 
